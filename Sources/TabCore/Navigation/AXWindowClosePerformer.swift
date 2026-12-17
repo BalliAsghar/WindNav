@@ -10,7 +10,7 @@ protocol WindowClosePerformer: AnyObject {
 final class AXWindowClosePerformer: WindowClosePerformer {
     func close(windowId: UInt32, pid: pid_t) -> Bool {
         guard !SyntheticWindowID.matches(windowId: windowId, pid: pid) else { return false }
-        guard let window = findWindowElement(windowId: windowId, pid: pid) else { return false }
+        guard let window = AXUIElementCreateApplication(pid).tabWindowElement(windowId: windowId) else { return false }
 
         if AXUIElementPerformAction(window, "AXClose" as CFString) == .success {
             return true
@@ -25,20 +25,5 @@ final class AXWindowClosePerformer: WindowClosePerformer {
 
         let closeButton = closeButtonRaw as! AXUIElement
         return AXUIElementPerformAction(closeButton, kAXPressAction as CFString) == .success
-    }
-
-    private func findWindowElement(windowId: UInt32, pid: pid_t) -> AXUIElement? {
-        let appElement = AXUIElementCreateApplication(pid)
-        guard let windows = appElement.tabCopyAttribute(kAXWindowsAttribute as String) as? [AnyObject] else {
-            return nil
-        }
-
-        for raw in windows {
-            let window = raw as! AXUIElement
-            if window.tabWindowID() == windowId {
-                return window
-            }
-        }
-        return nil
     }
 }

@@ -18,6 +18,18 @@ extension AXUIElement {
     func tabSetAttribute(_ key: String, _ value: CFTypeRef) -> Bool {
         AXUIElementSetAttributeValue(self, key as CFString, value) == .success
     }
+
+    // kAXWindows hides windows on other Spaces (incl. native fullscreen); main/focused window attributes are not Space-filtered.
+    func tabSpaceIndependentWindows() -> [AXUIElement] {
+        [kAXMainWindowAttribute, kAXFocusedWindowAttribute].compactMap { key in
+            tabCopyAttribute(key as String).map { $0 as! AXUIElement }
+        }
+    }
+
+    func tabWindowElement(windowId: UInt32) -> AXUIElement? {
+        let listed = (tabCopyAttribute(kAXWindowsAttribute as String) as? [AnyObject] ?? []).map { $0 as! AXUIElement }
+        return (listed + tabSpaceIndependentWindows()).first { $0.tabWindowID() == windowId }
+    }
 }
 
 enum AXPermission {

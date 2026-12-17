@@ -39,38 +39,30 @@ final class AXWindowProvider: WindowProvider, FocusedWindowProvider {
         _ app: NSRunningApplication,
         cgEvidenceByPID: [pid_t: CGWindowEvidence]
     ) -> [WindowSnapshot] {
+        let cgEvidence = cgEvidenceByPID[app.processIdentifier] ?? .none
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
-        guard let windows = appElement.tabCopyAttribute(kAXWindowsAttribute as String) as? [AnyObject] else {
+        let listedWindows = appElement.tabCopyAttribute(kAXWindowsAttribute as String) as? [AnyObject]
+        let candidates = (listedWindows ?? []).map { $0 as! AXUIElement } + appElement.tabSpaceIndependentWindows()
+
+        guard !candidates.isEmpty else {
             return fallbackSnapshotsForAXMiss(
                 app: app,
-                reason: .missingAXWindowsAttribute,
-                cgEvidence: cgEvidenceByPID[app.processIdentifier] ?? .none
+                reason: listedWindows == nil ? .missingAXWindowsAttribute : .emptyAXWindowsArray,
+                cgEvidence: cgEvidence
             )
         }
 
-        if windows.isEmpty {
-            return fallbackSnapshotsForAXMiss(
-                app: app,
-                reason: .emptyAXWindowsArray,
-                cgEvidence: cgEvidenceByPID[app.processIdentifier] ?? .none
-            )
-        }
-
+        var seenWindowIDs = Set<UInt32>()
         var snapshots: [WindowSnapshot] = []
-        for raw in windows {
-            let axWindow = raw as! AXUIElement
-            guard let snapshot = makeSnapshot(from: axWindow, app: app) else { continue }
+        for window in candidates {
+            guard let windowId = window.tabWindowID(), seenWindowIDs.insert(windowId).inserted else { continue }
+            guard let snapshot = makeSnapshot(from: window, windowId: windowId, app: app) else { continue }
             snapshots.append(snapshot)
         }
 
         if snapshots.isEmpty {
-            return fallbackSnapshotsForAXMiss(
-                app: app,
-                reason: .allAXWindowsFilteredOut,
-                cgEvidence: cgEvidenceByPID[app.processIdentifier] ?? .none
-            )
+            return fallbackSnapshotsForAXMiss(app: app, reason: .allAXWindowsFilteredOut, cgEvidence: cgEvidence)
         }
-
         return snapshots
     }
 
@@ -123,9 +115,7 @@ final class AXWindowProvider: WindowProvider, FocusedWindowProvider {
         )
     }
 
-    private func makeSnapshot(from window: AXUIElement, app: NSRunningApplication) -> WindowSnapshot? {
-        guard let windowId = window.tabWindowID() else { return nil }
-
+    private func makeSnapshot(from window: AXUIElement, windowId: UInt32, app: NSRunningApplication) -> WindowSnapshot? {
         let role = (window.tabCopyAttribute(kAXRoleAttribute as String) as? String) ?? ""
         guard role == (kAXWindowRole as String) else { return nil }
 

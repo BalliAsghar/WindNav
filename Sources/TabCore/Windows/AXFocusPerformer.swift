@@ -176,17 +176,6 @@ private final class AXFocusWindowElement: FocusWindowElement {
 @MainActor
 private struct AXFocusWindowResolver: FocusWindowResolving {
     func windowElement(windowId: UInt32, pid: pid_t) -> FocusWindowElement? {
-        let appElement = AXUIElementCreateApplication(pid)
-        guard let windows = appElement.tabCopyAttribute(kAXWindowsAttribute as String) as? [AnyObject] else {
-            return nil
-        }
-
-        for raw in windows {
-            let window = raw as! AXUIElement
-            if window.tabWindowID() == windowId {
-                return AXFocusWindowElement(element: window)
-            }
-        }
-        return nil
+        AXUIElementCreateApplication(pid).tabWindowElement(windowId: windowId).map { AXFocusWindowElement(element: $0) }
     }
 }
