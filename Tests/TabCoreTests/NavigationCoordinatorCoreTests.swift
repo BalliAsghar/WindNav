@@ -40,6 +40,32 @@ final class NavigationCoordinatorCoreTests: XCTestCase {
         XCTAssertFalse(harness.coordinator.hasActiveCycleSession())
     }
 
+    func testPointerHoverSelectsTileAndCommitFocusesIt() async {
+        let harness = makeHarness(
+            snapshots: [
+                snapshot(windowId: 10, pid: 1001, appName: "Alpha"),
+                snapshot(windowId: 20, pid: 1002, appName: "Beta"),
+                snapshot(windowId: 30, pid: 1003, appName: "Gamma"),
+            ],
+            focusedWindowID: 10
+        )
+
+        harness.hud.onTileHovered?(2)
+        XCTAssertNil(harness.hud.lastModel)
+
+        await harness.coordinator.startOrAdvanceCycle(direction: .right, hotkeyTimestamp: .now())
+        XCTAssertEqual(harness.hud.lastModel?.selectedIndex, 1)
+
+        harness.hud.onTileHovered?(2)
+        XCTAssertEqual(harness.hud.lastModel?.selectedIndex, 2)
+
+        harness.hud.onTileHovered?(7)
+        XCTAssertEqual(harness.hud.lastModel?.selectedIndex, 2)
+
+        await harness.coordinator.commitCycleOnModifierRelease(commitTimestamp: .now())
+        XCTAssertEqual(harness.focus.calls.map(\.windowId), [30])
+    }
+
     func testCloseSelectedWindowRefreshesSession() async {
         let harness = makeHarness(
             snapshots: [
@@ -156,6 +182,7 @@ private final class FakeFocusPerformer: FocusPerformer {
 
 @MainActor
 private final class FakeHUDController: HUDControlling {
+    var onTileHovered: (@MainActor (Int) -> Void)?
     var lastModel: HUDModel?
     var hideCalls = 0
 

@@ -20,6 +20,7 @@ final class MinimalHUDController: HUDControlling {
 
     private var panel: NSPanel?
     private var contentView: HUDPanelContentView?
+    var onTileHovered: (@MainActor (Int) -> Void)?
 
     init(permissionService: PermissionService) {
         self.permissionService = permissionService
@@ -78,6 +79,7 @@ final class MinimalHUDController: HUDControlling {
     }
 
     func hide() {
+        contentView?.resetPointerHover()
         panel?.orderOut(nil)
         Task {
             await captureScheduler.hide()
@@ -90,6 +92,7 @@ final class MinimalHUDController: HUDControlling {
         }
 
         let contentView = HUDPanelContentView()
+        contentView.onTileHovered = { [weak self] index in self?.onTileHovered?(index) }
         self.contentView = contentView
         let panel = makePanel(contentView: contentView)
         self.panel = panel
@@ -159,7 +162,8 @@ extension MinimalHUDController {
         panel.hasShadow = false
         panel.backgroundColor = .clear
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.ignoresMouseEvents = true
+        panel.ignoresMouseEvents = false
+        panel.acceptsMouseMovedEvents = true
         panel.contentView = contentView
         return panel
     }
@@ -177,6 +181,8 @@ final class HUDPanelContentView: NSVisualEffectView {
     private var currentLayout = HUDLayoutResult.empty
     private var currentVisualStyle = HUDVisualStyle.resolve(appearance: .default)
     private var currentPresentationMode: HUDPresentationMode = .thumbnails
+    private var hoveredTileIndex: Int?
+    var onTileHovered: (@MainActor (Int) -> Void)?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -199,6 +205,30 @@ final class HUDPanelContentView: NSVisualEffectView {
 
         addSubview(scrollView)
         applyPanelStyle(currentVisualStyle.panel(for: .thumbnails))
+        // activeAlways: WindNav is never the active app while the HUD is up.
+        addTrackingArea(NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self
+        ))
+    }
+
+    // Report only on entering a different tile, so jiggling inside a tile doesn't undo a Tab press.
+    override func mouseMoved(with event: NSEvent) {
+        let point = documentView.convert(event.locationInWindow, from: nil)
+        let itemCount = currentModel?.items.count ?? 0
+        let index = tileViews.indices.first { $0 < itemCount && tileViews[$0].frame.contains(point) }
+        guard index != hoveredTileIndex else { return }
+        hoveredTileIndex = index
+        if let index { onTileHovered?(index) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hoveredTileIndex = nil
+    }
+
+    func resetPointerHover() {
+        hoveredTileIndex = nil
     }
 
     required init?(coder: NSCoder) {

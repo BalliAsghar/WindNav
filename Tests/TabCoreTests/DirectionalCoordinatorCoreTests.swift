@@ -216,6 +216,7 @@ private final class DirectionalFakeFocusPerformer: FocusPerformer {
 
 @MainActor
 private final class DirectionalFakeHUDController: HUDControlling {
+    var onTileHovered: (@MainActor (Int) -> Void)?
     var lastModel: HUDModel?
     var hideCalls = 0
 

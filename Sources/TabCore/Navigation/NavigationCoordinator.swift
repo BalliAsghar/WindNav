@@ -36,6 +36,7 @@ final class NavigationCoordinator {
         self.windowClosePerformer = windowClosePerformer
         self.hudController = hudController
         self.config = config
+        hudController.onTileHovered = { [weak self] index in self?.selectCycleIndexFromPointer(index) }
     }
 
     func hasActiveCycleSession() -> Bool {
@@ -96,6 +97,16 @@ final class NavigationCoordinator {
             Logger.error(.windows, "Failed to fetch snapshot for cycle start: \(error.localizedDescription)")
             cancelCycleSession()
         }
+    }
+
+    func selectCycleIndexFromPointer(_ index: Int) {
+        guard var session = cycleSession,
+              session.ordered.indices.contains(index),
+              session.selectedIndex != index else { return }
+        session.selectedIndex = index
+        cycleSession = session
+        showHUD(for: session)
+        Logger.debug(.ui, "cycle-input=pointer-select index=\(index)")
     }
 
     func commitCycleOnModifierRelease(commitTimestamp: DispatchTime) async {

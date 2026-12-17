@@ -63,6 +63,7 @@ enum HUDPresentationMode: Equatable, Sendable {
 
 @MainActor
 protocol HUDControlling: AnyObject {
+    var onTileHovered: (@MainActor (Int) -> Void)? { get set }
     func show(model: HUDModel, appearance: AppearanceConfig, hud: HUDConfig)
     func hide()
 }
