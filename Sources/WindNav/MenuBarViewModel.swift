@@ -30,7 +30,7 @@ extension LaunchAtLoginManager: LaunchAtLoginManaging {}
 
 @MainActor
 protocol MenuBarAlertPresenting: AnyObject {
-    func presentOnboarding(appIcon: NSImage?)
+    func presentOnboarding()
     func presentPrePermissionPrompt(featureTitle: String, missingPermissions: [PermissionKind]) -> Bool
     func presentPermissionDeniedAlert(_ permission: PermissionKind) -> Bool
     func presentErrorAlert(title: String, message: String)
@@ -39,15 +39,9 @@ protocol MenuBarAlertPresenting: AnyObject {
 
 @MainActor
 final class AppKitMenuBarAlertPresenter: MenuBarAlertPresenting {
-    func presentOnboarding(appIcon: NSImage?) {
+    func presentOnboarding() {
         let alert = NSAlert()
         alert.alertStyle = .informational
-        alert.icon =
-            appIcon
-            ?? NSImage(
-                systemSymbolName: "hand.wave.fill",
-                accessibilityDescription: "Welcome to WindNav"
-            )
         alert.messageText = "Welcome to WindNav"
         alert.informativeText =
             "WindNav is controlled from the menu bar. Permissions are requested on demand when you enable related features."
@@ -156,10 +150,10 @@ final class MenuBarViewModel: ObservableObject {
         refreshSummaryText()
     }
 
-    func presentOnboardingIfNeeded(appIcon: NSImage?) {
+    func presentOnboardingIfNeeded() {
         guard !config.onboarding.permissionExplainerShown else { return }
 
-        alertPresenter.presentOnboarding(appIcon: appIcon)
+        alertPresenter.presentOnboarding()
         config.onboarding.permissionExplainerShown = true
         do {
             try settingsStore.save(config)

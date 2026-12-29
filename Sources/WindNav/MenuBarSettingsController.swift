@@ -26,7 +26,7 @@ final class MenuBarSettingsController: NSObject, NSPopoverDelegate {
         viewModel.reconcileLaunchAtLoginStateOnStartup()
         configureStatusButton()
         configurePopover()
-        viewModel.presentOnboardingIfNeeded(appIcon: loadAppIcon())
+        viewModel.presentOnboardingIfNeeded()
     }
 
     func popoverDidClose(_ notification: Notification) {
@@ -44,11 +44,7 @@ final class MenuBarSettingsController: NSObject, NSPopoverDelegate {
     private func configureStatusButton() {
         guard let button = statusItem.button else { return }
         button.title = ""
-        button.image = loadMenuBarIcon()
-            ?? NSImage(
-                systemSymbolName: "rectangle.stack.fill",
-                accessibilityDescription: "WindNav"
-            )
+        button.image = NSImage(systemSymbolName: "rectangle.stack.fill", accessibilityDescription: "WindNav")
         button.imageScaling = .scaleProportionallyDown
         button.target = self
         button.action = #selector(togglePopover(_:))
@@ -127,25 +123,5 @@ final class MenuBarSettingsController: NSObject, NSPopoverDelegate {
     private func isEventOnStatusItemButton(_ event: NSEvent) -> Bool {
         guard let button = statusItem.button else { return false }
         return event.window === button.window
-    }
-
-    private func projectRootURL() -> URL {
-        URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-    }
-
-    private func loadMenuBarIcon() -> NSImage? {
-        let iconURL = projectRootURL().appendingPathComponent("Packaging/WindNav-MenuBar.svg")
-        guard let icon = NSImage(contentsOf: iconURL) else { return nil }
-        icon.isTemplate = true
-        icon.size = NSSize(width: 19, height: 19)
-        return icon
-    }
-
-    private func loadAppIcon() -> NSImage? {
-        let iconURL = projectRootURL().appendingPathComponent("Packaging/AppIcon.svg")
-        return NSImage(contentsOf: iconURL)
     }
 }

@@ -322,8 +322,8 @@ final class MenuBarViewModelTests: XCTestCase {
             alertPresenter: alerts
         )
 
-        viewModel.presentOnboardingIfNeeded(appIcon: nil)
-        viewModel.presentOnboardingIfNeeded(appIcon: nil)
+        viewModel.presentOnboardingIfNeeded()
+        viewModel.presentOnboardingIfNeeded()
 
         XCTAssertEqual(alerts.onboardingCallCount, 1)
         XCTAssertEqual(settingsStore.savedConfigs.count, 1)
@@ -552,7 +552,7 @@ private final class AlertPresenterStub: MenuBarAlertPresenting {
     var errorAlerts: [(title: String, message: String)] = []
     var launchAtLoginErrors: [String] = []
 
-    func presentOnboarding(appIcon: NSImage?) {
+    func presentOnboarding() {
         onboardingCallCount += 1
     }
 
