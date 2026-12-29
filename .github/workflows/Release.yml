@@ -12,24 +12,18 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
 jobs:
   Release:
     name: Build ZIP and Publish Release
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
-
-      - name: Setup Swift
-        uses: swift-actions/setup-swift@v3
-        with:
-          swift-version: "6.2.4"
-
-      - name: Show toolchain version
-        run: |
-          swift --version
 
       - name: Verify tagged commit is on main
         id: branch_check
@@ -42,6 +36,15 @@ jobs:
             echo "on_main=false" >> "$GITHUB_OUTPUT"
             echo "Tag commit is not on main. Skipping release steps."
           fi
+
+      - name: Restore build cache
+        if: steps.branch_check.outputs.on_main == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: .build
+          key: release-build-xcode26.6-${{ hashFiles('Package.swift', 'Package.resolved') }}-${{ github.sha }}
+          restore-keys: |
+            release-build-xcode26.6-${{ hashFiles('Package.swift', 'Package.resolved') }}-
 
       - name: Build app bundle
         if: steps.branch_check.outputs.on_main == 'true'
@@ -65,7 +68,7 @@ jobs:
 
       - name: Publish GitHub release
         if: steps.branch_check.outputs.on_main == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
           name: ${{ github.ref_name }}
