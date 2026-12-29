@@ -56,7 +56,7 @@ Build and run the app from source during development:
 
 ```bash
 swift build
-swift run TabApp
+swift run WindNav
 ```
 
 If you want a local `.app` bundle in `dist/`, package it with:

@@ -5,7 +5,7 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/package_app.sh [--clean]
 
-Builds TabApp in release mode and scaffolds a signed macOS .app bundle in dist/.
+Builds WindNav in release mode and scaffolds a signed macOS .app bundle in dist/.
 
 Environment overrides:
   APP_NAME      (default: WindNav)
@@ -52,7 +52,7 @@ SIGN_IDENTITY="${SIGN_IDENTITY:-$(find_sign_identity)}"
 
 ICON_SRC="${ROOT_DIR}/Packaging/AppIcon.icns"
 BUILD_DIR="${ROOT_DIR}/.build"
-BIN_SRC="${ROOT_DIR}/.build/release/TabApp"
+BIN_SRC="${ROOT_DIR}/.build/release/WindNav"
 DIST_DIR="${ROOT_DIR}/dist"
 APP_BUNDLE="${DIST_DIR}/${APP_NAME}.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
@@ -79,8 +79,8 @@ if [[ ! -w "${BUILD_DIR}" ]]; then
 fi
 
 cd "${ROOT_DIR}"
-echo "Building release binary (TabApp)..."
-swift build -c release --product TabApp
+echo "Building release binary (WindNav)..."
+swift build -c release --product WindNav
 
 if [[ ! -x "${BIN_SRC}" ]]; then
   echo "Error: expected built executable at ${BIN_SRC}" >&2

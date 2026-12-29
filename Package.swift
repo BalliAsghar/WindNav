@@ -3,39 +3,39 @@
 import PackageDescription
 
 let package = Package(
-    name: "TabPlusPlus",
+    name: "WindNav",
     platforms: [.macOS(.v15)],
     products: [
-        .executable(name: "TabApp", targets: ["TabApp"]),
-        .library(name: "TabCore", targets: ["TabCore"]),
+        .executable(name: "WindNav", targets: ["WindNav"]),
+        .library(name: "WindNavCore", targets: ["WindNavCore"]),
     ],
     dependencies: [
         .package(url: "https://github.com/LebJe/TOMLKit.git", exact: "0.5.5")
     ],
     targets: [
         .target(
-            name: "TabCore",
+            name: "WindNavCore",
             dependencies: [
                 .product(name: "TOMLKit", package: "TOMLKit")
             ]
         ),
         .executableTarget(
-            name: "TabApp",
+            name: "WindNav",
             dependencies: [
-                .target(name: "TabCore")
+                .target(name: "WindNavCore")
             ]
         ),
         .testTarget(
-            name: "TabCoreTests",
+            name: "WindNavCoreTests",
             dependencies: [
-                .target(name: "TabCore")
+                .target(name: "WindNavCore")
             ]
         ),
         .testTarget(
-            name: "TabAppTests",
+            name: "WindNavTests",
             dependencies: [
-                .target(name: "TabApp"),
-                .target(name: "TabCore"),
+                .target(name: "WindNav"),
+                .target(name: "WindNavCore"),
             ]
         ),
     ]

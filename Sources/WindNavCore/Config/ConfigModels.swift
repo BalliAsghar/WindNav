@@ -1,0 +1,255 @@
+import Foundation
+
+public struct WindNavConfig: Equatable, Sendable {
+    public var activation: ActivationConfig
+    public var directional: DirectionalConfig
+    public var hud: HUDConfig
+    public var onboarding: OnboardingConfig
+    public var visibility: VisibilityConfig
+    public var ordering: OrderingConfig
+    public var filters: FiltersConfig
+    public var appearance: AppearanceConfig
+    public var performance: PerformanceConfig
+
+    public init(
+        activation: ActivationConfig,
+        directional: DirectionalConfig,
+        hud: HUDConfig,
+        onboarding: OnboardingConfig,
+        visibility: VisibilityConfig,
+        ordering: OrderingConfig,
+        filters: FiltersConfig,
+        appearance: AppearanceConfig,
+        performance: PerformanceConfig
+    ) {
+        self.activation = activation
+        self.directional = directional
+        self.hud = hud
+        self.onboarding = onboarding
+        self.visibility = visibility
+        self.ordering = ordering
+        self.filters = filters
+        self.appearance = appearance
+        self.performance = performance
+    }
+
+    public static let `default` = WindNavConfig(
+        activation: .default,
+        directional: .default,
+        hud: .default,
+        onboarding: .default,
+        visibility: .default,
+        ordering: .default,
+        filters: .default,
+        appearance: .default,
+        performance: .default
+    )
+}
+
+public struct HUDConfig: Equatable, Sendable {
+    public var size: HUDThumbnailSizePreset
+    public var thumbnails: Bool
+
+    public init(thumbnails: Bool, size: HUDThumbnailSizePreset = .small) {
+        self.thumbnails = thumbnails
+        self.size = size
+    }
+
+    public static let `default` = HUDConfig(thumbnails: true, size: .small)
+}
+
+public enum HUDThumbnailSizePreset: String, Equatable, Sendable {
+    case small
+    case medium
+    case large
+}
+
+public struct OnboardingConfig: Equatable, Sendable {
+    public var permissionExplainerShown: Bool
+    public var launchAtLoginEnabled: Bool
+
+    public init(permissionExplainerShown: Bool, launchAtLoginEnabled: Bool) {
+        self.permissionExplainerShown = permissionExplainerShown
+        self.launchAtLoginEnabled = launchAtLoginEnabled
+    }
+
+    public static let `default` = OnboardingConfig(
+        permissionExplainerShown: false,
+        launchAtLoginEnabled: false
+    )
+}
+
+public struct ActivationConfig: Equatable, Sendable {
+    public var trigger: String
+
+    public init(trigger: String) {
+        self.trigger = trigger
+    }
+
+    public static let `default` = ActivationConfig(
+        trigger: "cmd-tab"
+    )
+}
+
+public struct DirectionalConfig: Equatable, Sendable {
+    public enum BrowseLeftRightMode: String, Sendable {
+        case immediate
+        case selection
+    }
+
+    public var enabled: Bool
+    public var left: String
+    public var right: String
+    public var up: String
+    public var down: String
+    public var browseLeftRightMode: BrowseLeftRightMode
+    public var commitOnModifierRelease: Bool
+
+    public init(
+        enabled: Bool,
+        left: String,
+        right: String,
+        up: String,
+        down: String,
+        browseLeftRightMode: BrowseLeftRightMode,
+        commitOnModifierRelease: Bool
+    ) {
+        self.enabled = enabled
+        self.left = left
+        self.right = right
+        self.up = up
+        self.down = down
+        self.browseLeftRightMode = browseLeftRightMode
+        self.commitOnModifierRelease = commitOnModifierRelease
+    }
+
+    public static let `default` = DirectionalConfig(
+        enabled: true,
+        left: "opt-cmd-left",
+        right: "opt-cmd-right",
+        up: "opt-cmd-up",
+        down: "opt-cmd-down",
+        browseLeftRightMode: .immediate,
+        commitOnModifierRelease: true
+    )
+}
+
+public struct VisibilityConfig: Equatable, Sendable {
+    public enum ShowEmptyAppsPolicy: String, Sendable {
+        case hide
+        case show
+        case showAtEnd = "show-at-end"
+    }
+
+    public var showMinimized: Bool
+    public var showHidden: Bool
+    public var showFullscreen: Bool
+    public var showEmptyApps: ShowEmptyAppsPolicy
+
+    public init(
+        showMinimized: Bool,
+        showHidden: Bool,
+        showFullscreen: Bool,
+        showEmptyApps: ShowEmptyAppsPolicy
+    ) {
+        self.showMinimized = showMinimized
+        self.showHidden = showHidden
+        self.showFullscreen = showFullscreen
+        self.showEmptyApps = showEmptyApps
+    }
+
+    public static let `default` = VisibilityConfig(
+        showMinimized: true,
+        showHidden: true,
+        showFullscreen: true,
+        showEmptyApps: .showAtEnd
+    )
+}
+
+public enum UnpinnedAppsPolicy: String, Sendable {
+    case append
+    case ignore
+}
+
+public struct OrderingConfig: Equatable, Sendable {
+    public var pinnedApps: [String]
+    public var unpinnedApps: UnpinnedAppsPolicy
+
+    public init(pinnedApps: [String], unpinnedApps: UnpinnedAppsPolicy) {
+        self.pinnedApps = pinnedApps
+        self.unpinnedApps = unpinnedApps
+    }
+
+    public static let `default` = OrderingConfig(
+        pinnedApps: [],
+        unpinnedApps: .append
+    )
+}
+
+public struct FiltersConfig: Equatable, Sendable {
+    public var excludeApps: [String]
+    public var excludeBundleIds: [String]
+
+    public init(excludeApps: [String], excludeBundleIds: [String]) {
+        self.excludeApps = excludeApps
+        self.excludeBundleIds = excludeBundleIds
+    }
+
+    public static let `default` = FiltersConfig(
+        excludeApps: [],
+        excludeBundleIds: []
+    )
+}
+
+public enum ThemeMode: String, Sendable {
+    case light
+    case dark
+    case system
+}
+
+public struct AppearanceConfig: Equatable, Sendable {
+    public var theme: ThemeMode
+    public var showWindowCount: Bool
+
+    public init(
+        theme: ThemeMode,
+        showWindowCount: Bool
+    ) {
+        self.theme = theme
+        self.showWindowCount = showWindowCount
+    }
+
+    public static let `default` = AppearanceConfig(
+        theme: .system,
+        showWindowCount: true
+    )
+}
+
+public struct PerformanceConfig: Equatable, Sendable {
+    public var logLevel: LogLevel
+    public var logColor: LogColorMode
+
+    public init(logLevel: LogLevel, logColor: LogColorMode) {
+        self.logLevel = logLevel
+        self.logColor = logColor
+    }
+
+    public static let `default` = PerformanceConfig(logLevel: .info, logColor: .auto)
+}
+
+enum ConfigError: LocalizedError, Equatable {
+    case invalidToml(String)
+    case invalidValue(key: String, expected: String, actual: String)
+    case io(String)
+
+    var errorDescription: String? {
+        switch self {
+            case .invalidToml(let message):
+                return "Invalid config TOML: \(message)"
+            case .invalidValue(let key, let expected, let actual):
+                return "Invalid value for '\(key)'. Expected \(expected), got '\(actual)'"
+            case .io(let message):
+                return "Config I/O error: \(message)"
+        }
+    }
+}
