@@ -233,6 +233,7 @@ final class HUDPanelContentView: NSVisualEffectView {
         layer?.masksToBounds = true
         layer?.cornerCurve = .continuous
         layer?.addSublayer(tintLayer)
+        tintLayer.actions = immediateLayoutActions
 
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
@@ -500,6 +501,7 @@ final class HUDThumbnailTileView: NSView {
         layer?.addSublayer(badgeLayer)
         layer?.addSublayer(titleLayer)
         layer?.addSublayer(subtitleLayer)
+        layer?.sublayers?.forEach { $0.actions = immediateLayoutActions }
 
         backgroundLayer.cornerRadius = 14
         backgroundLayer.cornerCurve = .continuous
@@ -1566,6 +1568,14 @@ struct HUDIconStripMetrics {
         )
     }
 }
+
+// Tiles are reused for different windows, so animated geometry or text would morph one window into another.
+// CATextLayer redraws after layout, outside any transaction here, so this is set on the layers themselves.
+@MainActor private let immediateLayoutActions: [String: any CAAction] = [
+    "position": NSNull(),
+    "bounds": NSNull(),
+    "contents": NSNull()
+]
 
 private func withoutAnimations(_ updates: () -> Void) {
     CATransaction.begin()
