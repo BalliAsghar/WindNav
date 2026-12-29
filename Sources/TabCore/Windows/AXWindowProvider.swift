@@ -12,12 +12,15 @@ final class AXWindowProvider: WindowProvider, FocusedWindowProvider {
     }
 
     private var config: TabConfig = .default
+    // Apps that timed out in the latest scan without yielding a window.
+    private var unresponsivePIDs = Set<pid_t>()
 
     func updateConfig(_ config: TabConfig) {
         self.config = config
     }
 
     func currentSnapshot() async throws -> [WindowSnapshot] {
+        unresponsivePIDs.removeAll(keepingCapacity: true)
         let cgEvidenceByPID = CGWindowPresence.collectWindowEvidenceByPID()
         var snapshots: [WindowSnapshot] = []
 
@@ -30,6 +33,8 @@ final class AXWindowProvider: WindowProvider, FocusedWindowProvider {
 
     func focusedWindowID() async -> UInt32? {
         guard let frontmost = NSWorkspace.shared.frontmostApplication else { return nil }
+        // None of its windows are in the snapshot, so asking could only cost another timeout.
+        guard !unresponsivePIDs.contains(frontmost.processIdentifier) else { return nil }
         let appElement = AXUIElementCreateApplication(frontmost.processIdentifier)
         appElement.tabLimitMessagingTimeout()
         guard let focusedRaw = appElement.tabCopyAttribute(kAXFocusedWindowAttribute as String) else { return nil }
@@ -69,6 +74,7 @@ final class AXWindowProvider: WindowProvider, FocusedWindowProvider {
         } catch {
             // Launching or hung app: every further call would block the HUD for another full timeout.
             missReason = .axTimeout
+            if snapshots.isEmpty { unresponsivePIDs.insert(app.processIdentifier) }
         }
 
         return snapshots.isEmpty
@@ -134,13 +140,14 @@ final class AXWindowProvider: WindowProvider, FocusedWindowProvider {
         guard role == (kAXWindowRole as String) else { return nil }
 
         let isFullscreen = (try window.tabCopyAttributeOrTimeout("AXFullScreen") as? Bool) ?? false
+        let isMinimized = (try window.tabCopyAttributeOrTimeout(kAXMinimizedAttribute as String) as? Bool) ?? false
         let subrole = (try window.tabCopyAttributeOrTimeout(kAXSubroleAttribute as String) as? String) ?? ""
-        guard AXWindowEligibility.acceptsSubrole(subrole, isFullscreen: isFullscreen) else { return nil }
+        guard AXWindowEligibility.acceptsSubrole(subrole, isFullscreen: isFullscreen, isMinimized: isMinimized) else {
+            return nil
+        }
         if subrole != (kAXStandardWindowSubrole as String) && isFullscreen {
             Logger.debug(.windows, "fullscreen-nonstandard-subrole accepted pid=\(app.processIdentifier) window=\(windowId)")
         }
-
-        let isMinimized = (try window.tabCopyAttributeOrTimeout(kAXMinimizedAttribute as String) as? Bool) ?? false
 
         guard let position = try pointAttribute(window, key: kAXPositionAttribute as String) else { return nil }
         guard let size = try sizeAttribute(window, key: kAXSizeAttribute as String) else { return nil }

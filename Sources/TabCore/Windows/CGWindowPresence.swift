@@ -35,8 +35,9 @@ enum AXWindowFallbackClassifier {
 }
 
 enum AXWindowEligibility {
-    static func acceptsSubrole(_ subrole: String, isFullscreen: Bool) -> Bool {
-        subrole == (kAXStandardWindowSubrole as String) || isFullscreen
+    // AppKit reports a standard window as AXDialog while it is minimized.
+    static func acceptsSubrole(_ subrole: String, isFullscreen: Bool, isMinimized: Bool) -> Bool {
+        subrole == (kAXStandardWindowSubrole as String) || isFullscreen || isMinimized
     }
 }
 
