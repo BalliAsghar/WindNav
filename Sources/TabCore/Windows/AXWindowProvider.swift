@@ -8,6 +8,7 @@ final class AXWindowProvider: WindowProvider, FocusedWindowProvider {
         case missingAXWindowsAttribute = "missing-ax"
         case emptyAXWindowsArray = "empty-ax"
         case allAXWindowsFilteredOut = "filtered-ax"
+        case axTimeout = "ax-timeout"
     }
 
     private var config: TabConfig = .default
@@ -30,8 +31,10 @@ final class AXWindowProvider: WindowProvider, FocusedWindowProvider {
     func focusedWindowID() async -> UInt32? {
         guard let frontmost = NSWorkspace.shared.frontmostApplication else { return nil }
         let appElement = AXUIElementCreateApplication(frontmost.processIdentifier)
+        appElement.tabLimitMessagingTimeout()
         guard let focusedRaw = appElement.tabCopyAttribute(kAXFocusedWindowAttribute as String) else { return nil }
         let focusedElement = focusedRaw as! AXUIElement
+        focusedElement.tabLimitMessagingTimeout()
         return focusedElement.tabWindowID()
     }
 
@@ -41,29 +44,36 @@ final class AXWindowProvider: WindowProvider, FocusedWindowProvider {
     ) -> [WindowSnapshot] {
         let cgEvidence = cgEvidenceByPID[app.processIdentifier] ?? .none
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
-        let listedWindows = appElement.tabCopyAttribute(kAXWindowsAttribute as String) as? [AnyObject]
-        let candidates = (listedWindows ?? []).map { $0 as! AXUIElement } + appElement.tabSpaceIndependentWindows()
+        appElement.tabLimitMessagingTimeout()
 
-        guard !candidates.isEmpty else {
-            return fallbackSnapshotsForAXMiss(
-                app: app,
-                reason: listedWindows == nil ? .missingAXWindowsAttribute : .emptyAXWindowsArray,
-                cgEvidence: cgEvidence
-            )
-        }
-
+        var missReason = AXMissReason.missingAXWindowsAttribute
         var seenWindowIDs = Set<UInt32>()
         var snapshots: [WindowSnapshot] = []
-        for window in candidates {
-            guard let windowId = window.tabWindowID(), seenWindowIDs.insert(windowId).inserted else { continue }
-            guard let snapshot = makeSnapshot(from: window, windowId: windowId, app: app) else { continue }
+
+        func collect(_ window: AXUIElement) throws {
+            missReason = .allAXWindowsFilteredOut
+            window.tabLimitMessagingTimeout()
+            guard let windowId = try window.tabWindowIDOrTimeout(), seenWindowIDs.insert(windowId).inserted else { return }
+            guard let snapshot = try makeSnapshot(from: window, windowId: windowId, app: app) else { return }
             snapshots.append(snapshot)
         }
 
-        if snapshots.isEmpty {
-            return fallbackSnapshotsForAXMiss(app: app, reason: .allAXWindowsFilteredOut, cgEvidence: cgEvidence)
+        do {
+            if let listed = try appElement.tabCopyAttributeOrTimeout(kAXWindowsAttribute as String) as? [AnyObject] {
+                missReason = .emptyAXWindowsArray
+                for window in listed { try collect(window as! AXUIElement) }
+            }
+            for key in AXUIElement.tabSpaceIndependentWindowKeys {
+                if let window = try appElement.tabCopyAttributeOrTimeout(key) { try collect(window as! AXUIElement) }
+            }
+        } catch {
+            // Launching or hung app: every further call would block the HUD for another full timeout.
+            missReason = .axTimeout
         }
-        return snapshots
+
+        return snapshots.isEmpty
+            ? fallbackSnapshotsForAXMiss(app: app, reason: missReason, cgEvidence: cgEvidence)
+            : snapshots
     }
 
     private func fallbackSnapshotsForAXMiss(
@@ -115,25 +125,29 @@ final class AXWindowProvider: WindowProvider, FocusedWindowProvider {
         )
     }
 
-    private func makeSnapshot(from window: AXUIElement, windowId: UInt32, app: NSRunningApplication) -> WindowSnapshot? {
-        let role = (window.tabCopyAttribute(kAXRoleAttribute as String) as? String) ?? ""
+    private func makeSnapshot(
+        from window: AXUIElement,
+        windowId: UInt32,
+        app: NSRunningApplication
+    ) throws -> WindowSnapshot? {
+        let role = (try window.tabCopyAttributeOrTimeout(kAXRoleAttribute as String) as? String) ?? ""
         guard role == (kAXWindowRole as String) else { return nil }
 
-        let isFullscreen = (window.tabCopyAttribute("AXFullScreen") as? Bool) ?? false
-        let subrole = (window.tabCopyAttribute(kAXSubroleAttribute as String) as? String) ?? ""
+        let isFullscreen = (try window.tabCopyAttributeOrTimeout("AXFullScreen") as? Bool) ?? false
+        let subrole = (try window.tabCopyAttributeOrTimeout(kAXSubroleAttribute as String) as? String) ?? ""
         guard AXWindowEligibility.acceptsSubrole(subrole, isFullscreen: isFullscreen) else { return nil }
         if subrole != (kAXStandardWindowSubrole as String) && isFullscreen {
             Logger.debug(.windows, "fullscreen-nonstandard-subrole accepted pid=\(app.processIdentifier) window=\(windowId)")
         }
 
-        let isMinimized = (window.tabCopyAttribute(kAXMinimizedAttribute as String) as? Bool) ?? false
+        let isMinimized = (try window.tabCopyAttributeOrTimeout(kAXMinimizedAttribute as String) as? Bool) ?? false
 
-        guard let position = pointAttribute(window, key: kAXPositionAttribute as String) else { return nil }
-        guard let size = sizeAttribute(window, key: kAXSizeAttribute as String) else { return nil }
+        guard let position = try pointAttribute(window, key: kAXPositionAttribute as String) else { return nil }
+        guard let size = try sizeAttribute(window, key: kAXSizeAttribute as String) else { return nil }
         if size.width <= 1 || size.height <= 1 { return nil }
 
         let frame = CGRect(origin: position, size: size)
-        let title = window.tabCopyAttribute(kAXTitleAttribute as String) as? String
+        let title = try window.tabCopyAttributeOrTimeout(kAXTitleAttribute as String) as? String
 
         return WindowSnapshot(
             windowId: windowId,
@@ -148,8 +162,8 @@ final class AXWindowProvider: WindowProvider, FocusedWindowProvider {
         )
     }
 
-    private func pointAttribute(_ element: AXUIElement, key: String) -> CGPoint? {
-        guard let raw = element.tabCopyAttribute(key) else { return nil }
+    private func pointAttribute(_ element: AXUIElement, key: String) throws -> CGPoint? {
+        guard let raw = try element.tabCopyAttributeOrTimeout(key) else { return nil }
         guard CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
         let value = raw as! AXValue
         guard AXValueGetType(value) == .cgPoint else { return nil }
@@ -158,8 +172,8 @@ final class AXWindowProvider: WindowProvider, FocusedWindowProvider {
         return point
     }
 
-    private func sizeAttribute(_ element: AXUIElement, key: String) -> CGSize? {
-        guard let raw = element.tabCopyAttribute(key) else { return nil }
+    private func sizeAttribute(_ element: AXUIElement, key: String) throws -> CGSize? {
+        guard let raw = try element.tabCopyAttributeOrTimeout(key) else { return nil }
         guard CFGetTypeID(raw) == AXValueGetTypeID() else { return nil }
         let value = raw as! AXValue
         guard AXValueGetType(value) == .cgSize else { return nil }
