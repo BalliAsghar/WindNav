@@ -7,18 +7,27 @@ private func _AXUIElementGetWindow(_ element: AXUIElement, _ identifier: UnsafeM
 struct AXTimeoutError: Error {}
 
 extension AXUIElement {
-    static let spaceIndependentWindowKeys = [kAXMainWindowAttribute as String, kAXFocusedWindowAttribute as String]
-
     // Applies to this element only; windows obtained from an app element need their own call.
     func limitMessagingTimeout() {
         AXUIElementSetMessagingTimeout(self, 0.1)
     }
 
-    func copyAttributeOrTimeout(_ key: String) throws -> AnyObject? {
-        var raw: AnyObject?
-        let result = AXUIElementCopyAttributeValue(self, key as CFString, &raw)
+    // One round trip for all keys. Values are in key order; a missing one is an AXValue error or null.
+    func copyAttributesOrTimeout(_ keys: [String]) throws -> [AnyObject] {
+        var raw: CFArray?
+        let result = AXUIElementCopyMultipleAttributeValues(self, keys as CFArray, AXCopyMultipleAttributeOptions(), &raw)
         if result == .cannotComplete { throw AXTimeoutError() }
-        return result == .success ? raw : nil
+        return result == .success ? raw as? [AnyObject] ?? [] : []
+    }
+
+    static func from(_ value: AnyObject) -> AXUIElement? {
+        CFGetTypeID(value) == AXUIElementGetTypeID() ? (value as! AXUIElement) : nil
+    }
+
+    static func read<T: BitwiseCopyable>(_ value: AnyObject, _ type: AXValueType, into result: inout T) -> Bool {
+        guard CFGetTypeID(value) == AXValueGetTypeID() else { return false }
+        let axValue = value as! AXValue
+        return AXValueGetType(axValue) == type && AXValueGetValue(axValue, type, &result)
     }
 
     func windowIDOrTimeout() throws -> UInt32? {
@@ -43,7 +52,7 @@ extension AXUIElement {
 
     // kAXWindows hides windows on other Spaces (incl. native fullscreen); main/focused window attributes are not Space-filtered.
     func spaceIndependentWindows() -> [AXUIElement] {
-        Self.spaceIndependentWindowKeys.compactMap { key in
+        [kAXMainWindowAttribute as String, kAXFocusedWindowAttribute as String].compactMap { key in
             copyAttribute(key).map { $0 as! AXUIElement }
         }
     }

@@ -12,25 +12,12 @@ enum CGWindowEvidence: Int, Comparable {
     }
 }
 
-enum AXWindowFallbackKind: Equatable {
-    case none
-    case activationFallback
-    case confirmedWindowless
-}
-
 enum AXWindowFallbackClassifier {
-    static func fallbackKind(
+    static func canFallBack(
         bundleId: String?,
-        showEmptyApps: VisibilityConfig.ShowEmptyAppsPolicy,
-        cgEvidence: CGWindowEvidence
-    ) -> AXWindowFallbackKind {
-        if bundleId == "com.apple.finder" {
-            return .none
-        }
-        if showEmptyApps == .hide {
-            return .none
-        }
-        return cgEvidence == .strong ? .activationFallback : .confirmedWindowless
+        showEmptyApps: VisibilityConfig.ShowEmptyAppsPolicy
+    ) -> Bool {
+        bundleId != "com.apple.finder" && showEmptyApps != .hide
     }
 }
 

@@ -1,8 +1,8 @@
-import AppKit
 import CoreGraphics
 import Foundation
 
-actor WindowCatalog {
+@MainActor
+final class WindowCatalog {
     private struct Signature: Equatable {
         let frame: CGRect
         let isMinimized: Bool
@@ -18,14 +18,9 @@ actor WindowCatalog {
     private var signaturesByWindowID: [UInt32: Signature] = [:]
     private var revisionByWindowID: [UInt32: UInt64] = [:]
     private var nextRevision: UInt64 = 1
-    private var topologyVersion: UInt64 = 0
 
     func reconcile(rawSnapshots: [WindowSnapshot]) -> [WindowSnapshot] {
         let currentIDs = Set(rawSnapshots.map(\.windowId))
-        if currentIDs != Set(signaturesByWindowID.keys) {
-            topologyVersion &+= 1
-        }
-
         var updatedSnapshots: [WindowSnapshot] = []
         updatedSnapshots.reserveCapacity(rawSnapshots.count)
 
@@ -37,14 +32,6 @@ actor WindowCatalog {
         signaturesByWindowID = signaturesByWindowID.filter { currentIDs.contains($0.key) }
         revisionByWindowID = revisionByWindowID.filter { currentIDs.contains($0.key) }
         return updatedSnapshots
-    }
-
-    func markSystemTopologyChanged() {
-        topologyVersion &+= 1
-    }
-
-    func currentTopologyVersion() -> UInt64 {
-        topologyVersion
     }
 
     private func track(_ snapshot: WindowSnapshot) -> WindowSnapshot {
@@ -83,32 +70,5 @@ actor WindowCatalog {
             canCaptureThumbnail: signature.canCaptureThumbnail,
             revision: revision
         )
-    }
-}
-
-@MainActor
-final class WindowCatalogMonitor {
-    private let catalog: WindowCatalog
-    private var observers: [NSObjectProtocol] = []
-
-    init(catalog: WindowCatalog) {
-        self.catalog = catalog
-        let center = NSWorkspace.shared.notificationCenter
-        let names: [Notification.Name] = [
-            NSWorkspace.didLaunchApplicationNotification,
-            NSWorkspace.didTerminateApplicationNotification,
-            NSWorkspace.didActivateApplicationNotification,
-            NSWorkspace.didHideApplicationNotification,
-            NSWorkspace.didUnhideApplicationNotification,
-            NSWorkspace.activeSpaceDidChangeNotification,
-        ]
-
-        observers = names.map { name in
-            center.addObserver(forName: name, object: nil, queue: OperationQueue.main) { [catalog] _ in
-                Task {
-                    await catalog.markSystemTopologyChanged()
-                }
-            }
-        }
     }
 }

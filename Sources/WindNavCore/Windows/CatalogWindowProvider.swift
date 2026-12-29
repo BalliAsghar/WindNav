@@ -3,13 +3,10 @@ import Foundation
 @MainActor
 final class CatalogWindowProvider: WindowProvider, FocusedWindowProvider {
     private let source: AXWindowProvider
-    private let catalog: WindowCatalog
-    private let monitor: WindowCatalogMonitor
+    private let catalog = WindowCatalog()
 
-    init(source: AXWindowProvider, catalog: WindowCatalog = WindowCatalog()) {
+    init(source: AXWindowProvider) {
         self.source = source
-        self.catalog = catalog
-        self.monitor = WindowCatalogMonitor(catalog: catalog)
     }
 
     func updateConfig(_ config: WindNavConfig) {
@@ -17,9 +14,8 @@ final class CatalogWindowProvider: WindowProvider, FocusedWindowProvider {
     }
 
     func currentSnapshot() async throws -> [WindowSnapshot] {
-        _ = monitor
         let rawSnapshots = try await source.currentSnapshot()
-        return await catalog.reconcile(rawSnapshots: rawSnapshots)
+        return catalog.reconcile(rawSnapshots: rawSnapshots)
     }
 
     func focusedWindowID() async -> UInt32? {
