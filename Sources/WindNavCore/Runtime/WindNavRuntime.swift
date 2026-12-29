@@ -39,7 +39,11 @@ public final class WindNavRuntime {
     private var arrowReArmPolicy = EventTapReArmPolicy()
     private var wakeObserver: (any NSObjectProtocol)?
     private var config: WindNavConfig?
-    private var inputSession: InputSession?
+    private var inputSession: InputSession? {
+        didSet {
+            if (oldValue == nil) != (inputSession == nil) { updateEventTaps() }
+        }
+    }
     nonisolated(unsafe) private let captureState = SessionCaptureState()
 
     public convenience init(configURL: URL? = nil) {
@@ -169,6 +173,22 @@ public final class WindNavRuntime {
             self?.handleHotkeyAction(action, carbonModifiers: carbonModifiers)
         }
         refreshPermissionDependentCapabilities(config: loaded)
+        prewarm(config: loaded)
+    }
+
+    // The first scan and the first HUD layout take ~100 ms; do them before the first hotkey.
+    private func prewarm(config: WindNavConfig) {
+        guard permissionService.status(for: .accessibility) == .granted else { return }
+        Task { @MainActor in
+            guard inputSession == nil, let windows = try? await windowProvider.currentSnapshot() else { return }
+            let model = HUDModelFactory.makeModel(
+                windows: windows,
+                selectedIndex: 0,
+                appearance: config.appearance,
+                hud: config.hud
+            )
+            hudController.prepare(model: model, appearance: config.appearance, hud: config.hud)
+        }
     }
 
     private func parseBindings(_ config: WindNavConfig) throws -> [HotkeyAction: ParsedHotkey] {
@@ -260,14 +280,22 @@ public final class WindNavRuntime {
                 Task { @MainActor in
                     await navigationCoordinator?.startOrAdvanceCycle(direction: direction, hotkeyTimestamp: .now())
                     syncCaptureStateFromCoordinators()
+                    endSessionIfModifiersReleased()
                 }
             case .directionalNavigation, .directionalBrowse:
                 captureState.set(activation: false, directional: true)
                 Task { @MainActor in
                     await directionalCoordinator?.handleHotkey(direction: direction, hotkeyTimestamp: .now())
                     syncCaptureStateFromCoordinators()
+                    endSessionIfModifiersReleased()
                 }
         }
+    }
+
+    // The tap misses a release that happened before it was on or while the main thread was blocked.
+    private func endSessionIfModifiersReleased() {
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        handleModifierFlagsChanged(NSEvent.ModifierFlags(rawValue: UInt(flags.rawValue)))
     }
 
     private func handleCycleInputCommand(_ command: CycleInputCommand) {
@@ -279,6 +307,10 @@ public final class WindNavRuntime {
             return
         }
 
+        // A Tab can be captured just before its session ends; without a new one no release would close the HUD.
+        if case .move = command, inputSession == nil {
+            inputSession = InputSession(requiredModifiers: [.command], flow: .activationCycle)
+        }
         captureState.set(activation: true, directional: false)
 
         Task { @MainActor in
@@ -294,6 +326,7 @@ public final class WindNavRuntime {
                     return
             }
             syncCaptureStateFromCoordinators()
+            endSessionIfModifiersReleased()
         }
     }
 
@@ -312,6 +345,13 @@ public final class WindNavRuntime {
                     return
             }
             syncCaptureStateFromCoordinators()
+        }
+    }
+
+    // The taps run only during a session; otherwise every keystroke on the Mac would pass through WindNav.
+    private func updateEventTaps() {
+        for tap in [modifierEventTap, arrowKeyEventTap].compactMap({ $0 }) {
+            CGEvent.tapEnable(tap: tap, enable: inputSession != nil)
         }
     }
 
@@ -353,7 +393,7 @@ public final class WindNavRuntime {
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         modifierRunLoopSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
+        CGEvent.tapEnable(tap: tap, enable: inputSession != nil)
         return true
     }
 
@@ -425,7 +465,7 @@ public final class WindNavRuntime {
         let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
         arrowKeyRunLoopSource = source
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        CGEvent.tapEnable(tap: tap, enable: true)
+        CGEvent.tapEnable(tap: tap, enable: inputSession != nil)
         return true
     }
 
@@ -441,6 +481,7 @@ public final class WindNavRuntime {
     }
 
     private func reArmModifierTap() {
+        guard inputSession != nil else { return }
         switch modifierReArmPolicy.shouldReArm() {
         case .reArm:
             if let tap = modifierEventTap {
@@ -459,6 +500,7 @@ public final class WindNavRuntime {
     }
 
     private func reArmArrowKeyTap() {
+        guard inputSession != nil else { return }
         switch arrowReArmPolicy.shouldReArm() {
         case .reArm:
             if let tap = arrowKeyEventTap {
@@ -480,12 +522,7 @@ public final class WindNavRuntime {
         Logger.info(.runtime, "System wake detected, re-arming event taps")
         modifierReArmPolicy.reset()
         arrowReArmPolicy.reset()
-        if let tap = modifierEventTap {
-            CGEvent.tapEnable(tap: tap, enable: true)
-        }
-        if let tap = arrowKeyEventTap {
-            CGEvent.tapEnable(tap: tap, enable: true)
-        }
+        updateEventTaps()
     }
 
     private func handleModifierFlagsChanged(_ flags: NSEvent.ModifierFlags) {
