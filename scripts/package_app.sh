@@ -5,13 +5,14 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/package_app.sh [--clean]
 
-Builds TabApp in release mode and scaffolds a macOS .app bundle in dist/.
+Builds TabApp in release mode and scaffolds a signed macOS .app bundle in dist/.
 
 Environment overrides:
   APP_NAME      (default: WindNav)
   BUNDLE_ID     (default: com.windnav.app)
   VERSION       (default: 1.0.0)
   BUILD_NUMBER  (default: 1)
+  SIGN_IDENTITY (default: first valid Apple Development certificate, else "-" for ad-hoc)
 EOF
 }
 
@@ -41,6 +42,13 @@ APP_NAME="${APP_NAME:-WindNav}"
 BUNDLE_ID="${BUNDLE_ID:-com.windnav.app}"
 VERSION="${VERSION:-1.0.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-1}"
+
+# By fingerprint: a revoked certificate can share its name with the valid one.
+find_sign_identity() {
+  security find-identity -v -p codesigning |
+    awk '/"Apple Development: / && !/CSSMERR_/ && !id { id = $2 } END { print (id ? id : "-") }'
+}
+SIGN_IDENTITY="${SIGN_IDENTITY:-$(find_sign_identity)}"
 
 ICON_SRC="${ROOT_DIR}/Packaging/AppIcon.icns"
 BUILD_DIR="${ROOT_DIR}/.build"
@@ -125,5 +133,14 @@ EOF
 
 echo "Validating Info.plist..."
 plutil -lint "${PLIST_PATH}" >/dev/null
+
+# macOS ties granted permissions to the signature; only a certificate keeps them across rebuilds.
+if [[ "${SIGN_IDENTITY}" == "-" ]]; then
+  echo "Signing ad-hoc: macOS will ask for permissions again after each install."
+else
+  echo "Signing with ${SIGN_IDENTITY}..."
+fi
+codesign --force --timestamp=none --sign "${SIGN_IDENTITY}" "${APP_BUNDLE}"
+codesign --verify --strict "${APP_BUNDLE}"
 
 echo "App bundle ready: ${APP_BUNDLE}"

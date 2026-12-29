@@ -65,6 +65,8 @@ If you want a local `.app` bundle in `dist/`, package it with:
 ./scripts/package_app.sh
 ```
 
+The bundle is signed with your Apple Development certificate if you have one, so macOS keeps the app's permissions when you install a new build. Without one it is signed ad-hoc, and permissions must be granted again after each install. Set `SIGN_IDENTITY` to use a specific certificate.
+
 ## Configuration
 
 WindNav is configured via a TOML file located at:
