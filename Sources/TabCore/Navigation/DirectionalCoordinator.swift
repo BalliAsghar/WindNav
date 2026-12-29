@@ -204,11 +204,8 @@ final class DirectionalCoordinator {
 
     func commitOrEndSessionOnModifierRelease(commitTimestamp: DispatchTime) async {
         guard let current = session else { return }
-        defer {
-            hudController.hide()
-            session = nil
-            quitRequestedPIDs.removeAll()
-        }
+        // Hide first: focusing can block, e.g. while a minimized window is restored.
+        cancelSession()
 
         guard current.flow == .browse else { return }
         guard config.directional.commitOnModifierRelease else { return }

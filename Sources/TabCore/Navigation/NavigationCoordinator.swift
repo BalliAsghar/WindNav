@@ -111,11 +111,8 @@ final class NavigationCoordinator {
 
     func commitCycleOnModifierRelease(commitTimestamp: DispatchTime) async {
         guard let session = cycleSession else { return }
-        defer {
-            hudController.hide()
-            cycleSession = nil
-            quitRequestedPIDs.removeAll()
-        }
+        // Hide first: focusing can block, e.g. while a minimized window is restored.
+        cancelCycleSession()
 
         guard session.ordered.indices.contains(session.selectedIndex) else { return }
         let selected = session.ordered[session.selectedIndex]
