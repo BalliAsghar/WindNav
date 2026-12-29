@@ -118,27 +118,14 @@ final class NavigationCoordinator {
         let selected = session.ordered[session.selectedIndex]
 
         do {
-            let snapshots = try await windowProvider.currentSnapshot()
-            let filtered = applyFilters(snapshots)
-            guard !filtered.isEmpty else { return }
-
-            guard let resolvedTarget = resolveCommitTarget(selected: selected, from: filtered) else {
-                Logger.info(.navigation, "Commit skipped: selected target disappeared")
-                return
-            }
-
-            do {
-                try await focusPerformer.focus(resolvedTarget)
-                updateHistory(resolvedTarget.windowId)
-                Logger.info(.navigation, "commit-focus-latency-ms=\(msSince(commitTimestamp)) target=\(resolvedTarget.windowId)")
-            } catch {
-                Logger.error(
-                    .navigation,
-                    "Failed to focus window \(resolvedTarget.windowId) on commit: \(error.localizedDescription)"
-                )
-            }
+            try await focusPerformer.focus(selected)
+            updateHistory(selected.windowId)
+            Logger.info(.navigation, "commit-focus-latency-ms=\(msSince(commitTimestamp)) target=\(selected.windowId)")
         } catch {
-            Logger.error(.windows, "Failed to fetch snapshot for commit: \(error.localizedDescription)")
+            Logger.error(
+                .navigation,
+                "Failed to focus window \(selected.windowId) on commit: \(error.localizedDescription)"
+            )
         }
     }
 
@@ -223,16 +210,6 @@ final class NavigationCoordinator {
         } catch {
             Logger.error(.windows, "Failed to refresh snapshot after \(logTag) request: \(error.localizedDescription)")
         }
-    }
-
-    private func resolveCommitTarget(selected: WindowSnapshot, from filtered: [WindowSnapshot]) -> WindowSnapshot? {
-        if let exact = filtered.first(where: { $0.windowId == selected.windowId }) {
-            return exact
-        }
-        if let pidMatch = filtered.first(where: { $0.pid == selected.pid }) {
-            return pidMatch
-        }
-        return nil
     }
 
     private func showHUD(for session: CycleSession) {
