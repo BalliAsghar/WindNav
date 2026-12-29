@@ -45,7 +45,7 @@ jobs:
 
       - name: Build app bundle
         if: steps.branch_check.outputs.on_main == 'true'
-        run: ./scripts/package_app.sh
+        run: VERSION="${GITHUB_REF_NAME#v}" ./scripts/package_app.sh
 
       - name: Validate app bundle exists
         if: steps.branch_check.outputs.on_main == 'true'
