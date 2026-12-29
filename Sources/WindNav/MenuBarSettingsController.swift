@@ -86,9 +86,9 @@ final class MenuBarSettingsController: NSObject, NSPopoverDelegate {
         ) { [weak self] event in
             guard let self else { return event }
             guard self.popover.isShown else { return event }
-            if self.isEventOnStatusItemButton(event) || self.isEventInsidePopover(event) {
-                return event
-            }
+            if self.isEventOnStatusItemButton(event) { return event }
+            // The popover's transparent edge covers the bottom of the status item; a click there closes it too.
+            if self.isEventInsidePopover(event), !self.isMouseOverStatusItem() { return event }
             self.closePopover(nil)
             return event
         }
@@ -96,8 +96,10 @@ final class MenuBarSettingsController: NSObject, NSPopoverDelegate {
         globalClickMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown]
         ) { [weak self] _ in
+            // macOS reports clicks on the status item here too. Closing on mouse down would make the
+            // button action on mouse up open the popover again.
+            guard let self, !self.isMouseOverStatusItem() else { return }
             DispatchQueue.main.async {
-                guard let self else { return }
                 guard self.popover.isShown else { return }
                 self.closePopover(nil)
             }
@@ -123,5 +125,14 @@ final class MenuBarSettingsController: NSObject, NSPopoverDelegate {
     private func isEventOnStatusItemButton(_ event: NSEvent) -> Bool {
         guard let button = statusItem.button else { return false }
         return event.window === button.window
+    }
+
+    // The clickable area spans the full height of the menu bar, a little more than the item's window.
+    private func isMouseOverStatusItem() -> Bool {
+        guard let window = statusItem.button?.window, let screen = window.screen else { return false }
+        let mouse = NSEvent.mouseLocation
+        let menuBarBottom = min(window.frame.minY, screen.visibleFrame.maxY)
+        return (window.frame.minX...window.frame.maxX).contains(mouse.x)
+            && (menuBarBottom...screen.frame.maxY).contains(mouse.y)
     }
 }
