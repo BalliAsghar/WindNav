@@ -548,22 +548,17 @@ final class ScreenCaptureKitLiveStream: NSObject, @unchecked Sendable, SCStreamO
     }
 }
 
-final class PrivateWindowCaptureProvider: @unchecked Sendable {
-    private let isEnabled: Bool
-
-    init(isEnabled: Bool = ProcessInfo.processInfo.environment["WINDNAV_ENABLE_PRIVATE_CAPTURE"] == "1") {
-        self.isEnabled = isEnabled
-    }
-
+// Reads the window's surface from the window server: no capture daemon and no window list lookup,
+// and it also works for minimized windows.
+struct PrivateWindowCaptureProvider: ThumbnailProvider {
     func captureStill(snapshot: WindowSnapshot, targetSize: CGSize) async -> ThumbnailSurface? {
-        guard isEnabled else { return nil }
         var windowID = CGWindowID(snapshot.windowId)
         let images = CGSHWCaptureWindowList(
             CGSMainConnectionID(),
             &windowID,
             1,
-            [.ignoreGlobalClipShape, .bestResolution, .fullSize]
-        ).takeRetainedValue() as? [CGImage]
+            [.ignoreGlobalClipShape, .nominalResolution]
+        )?.takeRetainedValue() as? [CGImage]
         guard let cgImage = images?.first else { return nil }
         let outputSize = await capturePixelSize(for: snapshot, targetSize: targetSize)
         return scaledSurface(from: cgImage, outputSize: outputSize)
@@ -602,9 +597,11 @@ actor CaptureScheduler {
         let targetSize: CGSize
     }
 
+    private static let liveStreamDelay = Duration.milliseconds(250)
+
     private let cache: ThumbnailCache
-    private let primaryProvider: ScreenCaptureKitThumbnailProvider
-    private let privateProvider: PrivateWindowCaptureProvider
+    private let privateProvider: any ThumbnailProvider
+    private let screenCaptureKitProvider: ScreenCaptureKitThumbnailProvider
     private let onUpdate: @MainActor @Sendable (ThumbnailUpdate) -> Void
 
     private var latestSnapshotsByWindowID: [UInt32: WindowSnapshot] = [:]
@@ -616,23 +613,25 @@ actor CaptureScheduler {
 
     private var pendingStill: [RequestKey: PendingStillRequest] = [:]
     private var activeStill: [RequestKey: Task<Void, Never>] = [:]
+    private var liveStartTask: Task<Void, Never>?
     private var liveStream: ScreenCaptureKitLiveStream?
     private var liveRequestKey: RequestKey?
 
     init(
         cache: ThumbnailCache,
-        primaryProvider: ScreenCaptureKitThumbnailProvider,
-        privateProvider: PrivateWindowCaptureProvider,
+        privateProvider: any ThumbnailProvider,
+        screenCaptureKitProvider: ScreenCaptureKitThumbnailProvider,
         onUpdate: @escaping @MainActor @Sendable (ThumbnailUpdate) -> Void
     ) {
         self.cache = cache
-        self.primaryProvider = primaryProvider
         self.privateProvider = privateProvider
+        self.screenCaptureKitProvider = screenCaptureKitProvider
         self.onUpdate = onUpdate
     }
 
     func show(model: HUDModel, targetSize: CGSize, screenRecordingGranted: Bool) async {
         generation &+= 1
+        let showGeneration = generation
         self.screenRecordingGranted = screenRecordingGranted
         activeScaleBucket = scaleBucket(for: targetSize)
         visibleWindowIDs = Set(model.items.map(\.snapshot.windowId))
@@ -690,10 +689,11 @@ actor CaptureScheduler {
                     surface: cached.surface
                 )
             )
+            // A newer show or hide ran while this one was suspended and owns the queue now.
+            guard generation == showGeneration else { return }
 
             if item.isSelected {
                 enqueueStill(snapshot: snapshot, priority: .liveSelected, targetSize: targetSize)
-                await ensureLiveStream(for: snapshot, targetSize: targetSize)
             } else if cached.state == .placeholder || cached.state == .stale {
                 let distance = abs(index - (model.selectedIndex ?? 0))
                 let priority: CapturePriority = distance <= 3 ? .visibleWarm : .backgroundWarm
@@ -701,11 +701,13 @@ actor CaptureScheduler {
             }
         }
 
-        if selectedWindowID == nil {
+        pumpStillQueue()
+        if let selectedWindowID, let selected = latestSnapshotsByWindowID[selectedWindowID],
+           selected.canCaptureThumbnail {
+            await scheduleLiveStream(for: selected, targetSize: targetSize)
+        } else {
             await stopLiveStream()
         }
-
-        pumpStillQueue()
         await cache.trim(visibleWindowIDs: visibleWindowIDs, selectedWindowID: selectedWindowID)
     }
 
@@ -758,31 +760,18 @@ actor CaptureScheduler {
               let next = pendingStill.values.sorted(by: prioritizeRequest(lhs:rhs:)).first {
             pendingStill.removeValue(forKey: next.key)
 
-            let task = Task.detached(priority: .userInitiated) { [primaryProvider, privateProvider] in
-                let primarySurface = await primaryProvider.captureStill(
+            let task = Task.detached(priority: .userInitiated) { [privateProvider, screenCaptureKitProvider] in
+                var surface = await privateProvider.captureStill(
                     snapshot: next.snapshot,
                     targetSize: next.targetSize
                 )
-                let privateSurface: ThumbnailSurface?
-                if primarySurface == nil && next.snapshot.isMinimized {
-                    privateSurface = await privateProvider.captureStill(
+                if surface == nil {
+                    surface = await screenCaptureKitProvider.captureStill(
                         snapshot: next.snapshot,
                         targetSize: next.targetSize
                     )
-                } else {
-                    privateSurface = nil
                 }
-
-                let publicFallback: ThumbnailSurface?
-                if primarySurface == nil && privateSurface == nil {
-                    publicFallback = await fallbackWindowSurface(
-                        snapshot: next.snapshot,
-                        targetSize: next.targetSize
-                    )
-                } else {
-                    publicFallback = nil
-                }
-                await self.finishStillRequest(next, surface: publicFallback ?? privateSurface ?? primarySurface)
+                await self.finishStillRequest(next, surface: surface)
             }
             activeStill[next.key] = task
         }
@@ -845,30 +834,36 @@ actor CaptureScheduler {
         }
     }
 
-    private func ensureLiveStream(for snapshot: WindowSnapshot, targetSize: CGSize) async {
+    // Starting a stream takes ~60 ms of daemon work, so wait until the selection rests.
+    private func scheduleLiveStream(for snapshot: WindowSnapshot, targetSize: CGSize) async {
         let requestKey = RequestKey(
             windowId: snapshot.windowId,
             revision: snapshot.revision,
             scaleBucket: activeScaleBucket,
             mode: .live
         )
+        guard liveRequestKey != requestKey else { return }
 
-        if liveRequestKey == requestKey {
-            return
+        let previousStream = detachLiveStream()
+        liveRequestKey = requestKey
+        liveStartTask = Task {
+            try? await Task.sleep(for: Self.liveStreamDelay)
+            guard !Task.isCancelled else { return }
+            await startLiveStream(for: snapshot, requestKey: requestKey, targetSize: targetSize)
         }
+        await previousStream?.stop()
+    }
 
-        await stopLiveStream()
-        guard screenRecordingGranted else { return }
-
-        liveStream = await primaryProvider.startLiveCapture(
+    private func startLiveStream(for snapshot: WindowSnapshot, requestKey: RequestKey, targetSize: CGSize) async {
+        let stream = await screenCaptureKitProvider.startLiveCapture(
             snapshot: snapshot,
             targetSize: targetSize,
             onFrame: { surface in
                 Task {
                     await self.handleLiveFrame(
-                        windowId: snapshot.windowId,
-                        revision: snapshot.revision,
-                        scaleBucket: self.activeScaleBucket,
+                        windowId: requestKey.windowId,
+                        revision: requestKey.revision,
+                        scaleBucket: requestKey.scaleBucket,
                         surface: surface
                     )
                 }
@@ -879,14 +874,25 @@ actor CaptureScheduler {
                 }
             }
         )
-        liveRequestKey = liveStream == nil ? nil : requestKey
+        // The selection moved on while the stream was starting; nothing else would stop it.
+        guard !Task.isCancelled else {
+            await stream?.stop()
+            return
+        }
+        liveStream = stream
+        if stream == nil { liveRequestKey = nil }
     }
 
     private func stopLiveStream() async {
+        await detachLiveStream()?.stop()
+    }
+
+    private func detachLiveStream() -> ScreenCaptureKitLiveStream? {
+        liveStartTask?.cancel()
+        liveStartTask = nil
         liveRequestKey = nil
-        guard let liveStream else { return }
-        self.liveStream = nil
-        await liveStream.stop()
+        defer { liveStream = nil }
+        return liveStream
     }
 
     private func handleLiveFrame(
@@ -917,28 +923,6 @@ actor CaptureScheduler {
             )
         )
     }
-}
-
-private func fallbackWindowSurface(snapshot: WindowSnapshot, targetSize: CGSize) async -> ThumbnailSurface? {
-    guard snapshot.isOnCurrentSpace || snapshot.isOnCurrentDisplay else { return nil }
-    guard !snapshot.isMinimized else { return nil }
-    guard let cgImage = LegacyCGWindowListCreateImage(
-        .null,
-        .optionIncludingWindow,
-        CGWindowID(snapshot.windowId),
-        [.boundsIgnoreFraming]
-    ) else {
-        return nil
-    }
-    let scaleFactor = await MainActor.run {
-        ThumbnailSizing.bestBackingScaleFactor(for: snapshot.frame)
-    }
-    let outputSize = ThumbnailSizing.capturePixelSize(
-        logicalWindowSize: snapshot.frame.size,
-        targetSize: targetSize,
-        scaleFactor: scaleFactor
-    )
-    return scaledSurface(from: cgImage, outputSize: outputSize)
 }
 
 private func scaledSurface(from image: CGImage, outputSize: CGSize) -> ThumbnailSurface? {
@@ -985,8 +969,7 @@ private struct CGSWindowCaptureOptions: OptionSet {
     let rawValue: UInt32
 
     static let ignoreGlobalClipShape = CGSWindowCaptureOptions(rawValue: 1 << 11)
-    static let bestResolution = CGSWindowCaptureOptions(rawValue: 1 << 8)
-    static let fullSize = CGSWindowCaptureOptions(rawValue: 1 << 19)
+    static let nominalResolution = CGSWindowCaptureOptions(rawValue: 1 << 9)
 }
 
 @_silgen_name("CGSMainConnectionID")
@@ -998,12 +981,4 @@ private func CGSHWCaptureWindowList(
     _ windowList: UnsafeMutablePointer<CGWindowID>,
     _ windowCount: UInt32,
     _ options: CGSWindowCaptureOptions
-) -> Unmanaged<CFArray>
-
-@_silgen_name("CGWindowListCreateImage")
-private func LegacyCGWindowListCreateImage(
-    _ screenBounds: CGRect,
-    _ listOption: CGWindowListOption,
-    _ windowID: CGWindowID,
-    _ imageOption: CGWindowImageOption
-) -> CGImage?
+) -> Unmanaged<CFArray>?

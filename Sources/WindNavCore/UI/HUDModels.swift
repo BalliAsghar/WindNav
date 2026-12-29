@@ -64,6 +64,8 @@ enum HUDPresentationMode: Equatable, Sendable {
 @MainActor
 protocol HUDControlling: AnyObject {
     var onTileHovered: (@MainActor (Int) -> Void)? { get set }
+    // Builds the panel and caches icons without showing it, so the first real show is fast.
+    func prepare(model: HUDModel, appearance: AppearanceConfig, hud: HUDConfig)
     func show(model: HUDModel, appearance: AppearanceConfig, hud: HUDConfig)
     func hide()
 }

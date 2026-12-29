@@ -6,13 +6,10 @@ import QuartzCore
 final class MinimalHUDController: HUDControlling {
     private let permissionService: PermissionService
     private lazy var captureScheduler: CaptureScheduler = {
-        let cache = ThumbnailCache()
-        let primaryProvider = ScreenCaptureKitThumbnailProvider()
-        let privateProvider = PrivateWindowCaptureProvider()
-        return CaptureScheduler(
-            cache: cache,
-            primaryProvider: primaryProvider,
-            privateProvider: privateProvider
+        CaptureScheduler(
+            cache: ThumbnailCache(),
+            privateProvider: PrivateWindowCaptureProvider(),
+            screenCaptureKitProvider: ScreenCaptureKitThumbnailProvider()
         ) { [weak self] update in
             self?.contentView?.apply(update: update)
         }
@@ -20,10 +17,21 @@ final class MinimalHUDController: HUDControlling {
 
     private var panel: NSPanel?
     private var contentView: HUDPanelContentView?
+    // Once granted it is not checked again: the check takes ~20 ms after idle.
+    private var screenRecordingGranted = false
+    private var isPresented = false
+    private var orderOutTask: Task<Void, Never>?
     var onTileHovered: (@MainActor (Int) -> Void)?
 
     init(permissionService: PermissionService) {
         self.permissionService = permissionService
+    }
+
+    func prepare(model: HUDModel, appearance: AppearanceConfig, hud: HUDConfig) {
+        guard !model.items.isEmpty else { return }
+        layoutPanel(model: model, appearance: appearance, hud: hud)
+        panel?.displayIfNeeded()
+        refreshScreenRecordingGrant(hud: hud)
     }
 
     func show(model: HUDModel, appearance: AppearanceConfig, hud: HUDConfig) {
@@ -32,10 +40,42 @@ final class MinimalHUDController: HUDControlling {
             return
         }
 
+        layoutPanel(model: model, appearance: appearance, hud: hud)
+        if !isPresented { presentPanel(hud: hud) }
+
+        let targetSize = HUDGridMetrics(appearance: appearance, hud: hud).thumbnailSize
+        let shouldCaptureThumbnails = Self.shouldCaptureThumbnails(
+            hud: hud,
+            screenRecordingGranted: screenRecordingGranted
+        )
+        Task {
+            await captureScheduler.show(
+                model: model,
+                targetSize: targetSize,
+                screenRecordingGranted: shouldCaptureThumbnails
+            )
+        }
+    }
+
+    private func presentPanel(hud: HUDConfig) {
+        guard let panel else { return }
+        isPresented = true
+        orderOutTask?.cancel()
+        panel.alphaValue = 1
+        panel.ignoresMouseEvents = false
+        if !panel.isVisible { panel.orderFrontRegardless() }
+        refreshScreenRecordingGrant(hud: hud)
+    }
+
+    private func refreshScreenRecordingGrant(hud: HUDConfig) {
+        guard hud.thumbnails, !screenRecordingGranted else { return }
+        screenRecordingGranted = permissionService.status(for: .screenRecording) == .granted
+    }
+
+    private func layoutPanel(model: HUDModel, appearance: AppearanceConfig, hud: HUDConfig) {
         let contentView = ensureContentView()
         let visibleFrame = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1280, height: 800)
         let presentationMode = HUDPresentationMode(hud: hud)
-        let thumbnailMetrics = HUDGridMetrics(appearance: appearance, hud: hud)
         let maximumPanelSize = Self.maximumPanelSize(
             itemCount: model.items.count,
             for: presentationMode,
@@ -62,27 +102,27 @@ final class MinimalHUDController: HUDControlling {
             let y = screen.visibleFrame.midY - (contentSize.height / 2)
             panel.setFrameOrigin(CGPoint(x: x, y: y))
         }
-        panel.orderFrontRegardless()
-
-        let screenRecordingGranted = permissionService.status(for: .screenRecording) == .granted
-        let shouldCaptureThumbnails = Self.shouldCaptureThumbnails(
-            hud: hud,
-            screenRecordingGranted: screenRecordingGranted
-        )
-        Task {
-            await captureScheduler.show(
-                model: model,
-                targetSize: thumbnailMetrics.thumbnailSize,
-                screenRecordingGranted: shouldCaptureThumbnails
-            )
-        }
     }
 
     func hide() {
         contentView?.resetPointerHover()
-        panel?.orderOut(nil)
+        dismissPanel()
         Task {
             await captureScheduler.hide()
+        }
+    }
+
+    // Ordering out blocks for ~450 ms when it follows other shows and hides closely, which would delay the
+    // window switch. So the panel turns invisible at once and is ordered out when the switcher is idle.
+    private func dismissPanel() {
+        guard isPresented, let panel else { return }
+        isPresented = false
+        panel.alphaValue = 0
+        panel.ignoresMouseEvents = true
+        orderOutTask = Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            panel.orderOut(nil)
         }
     }
 

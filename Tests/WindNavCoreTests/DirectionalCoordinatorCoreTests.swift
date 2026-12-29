@@ -220,6 +220,8 @@ private final class DirectionalFakeHUDController: HUDControlling {
     var lastModel: HUDModel?
     var hideCalls = 0
 
+    func prepare(model: HUDModel, appearance: AppearanceConfig, hud: HUDConfig) {}
+
     func show(model: HUDModel, appearance: AppearanceConfig, hud: HUDConfig) {
         lastModel = model
     }
